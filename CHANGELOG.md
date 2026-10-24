@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0 - 2026-10-25
+
+- PCL2 2.99.0.1 support, including the updated 2.99.0.0 and 2.99.0.1 layouts
+- Restore the hidden PCL2 original-download navigation entry
+- Restore the original hidden version-selector "导入整合包" item, including its original icon and handler, without adding a replacement control
+- Keep the existing download, modpack, and resource-list patches and restore behavior
+
 ## 2.0.0 - 2026-10-22
 
 - Win98/keygen-style GUI with original CRT icon and mono terminal log

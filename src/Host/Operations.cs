@@ -370,7 +370,7 @@ namespace PclPatchHost
 
                     log.PclState = "patched";
                     log.PclPatched = true;
-                    log.PclMarkerCount = info.Profile == TargetProfile.Pcl2 ? 5 : check.MarkerCount;
+                    log.PclMarkerCount = check.MarkerCount;
                     log.PclMarkers = check.Markers;
                     log.Result = options.SideBySide ? "patched" : "replaced";
                     WriteLog(options, log);

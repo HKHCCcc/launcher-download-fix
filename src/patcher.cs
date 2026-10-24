@@ -178,7 +178,8 @@ public static class PclDynamicPatchBuilder {
    var detailAnchor=nullSave.Next;
    foreach(var x in newInst)di.InsertBefore(detailAnchor,x);
    LongBranches(details);
-   a.Write(dst); PclStructureGuard.After(dst);
+   PclStructureGuard.PatchUiEntries(a);
+    a.Write(dst); PclStructureGuard.After(dst);
    return null;
    } finally { a.Dispose(); resolver.Dispose(); try { Directory.Delete(depDir,true); } catch { } }
  }
@@ -243,7 +244,121 @@ public static class PclStructureGuard {
  }
  static bool Calls(MethodDefinition m,string name){return m!=null&&m.HasBody&&m.Body.Instructions.Any(i=>i.Operand is MethodReference&&((MethodReference)i.Operand).Name==name);}
  static bool HasFieldRef(MethodDefinition m,string type,string name){return m!=null&&m.HasBody&&m.Body.Instructions.Any(i=>i.Operand is FieldReference&&((FieldReference)i.Operand).Name==name&&((FieldReference)i.Operand).DeclaringType.FullName==type);}
- static string[] DetectMarkers(AssemblyDefinition a){
+ public static bool HasUiSurface(AssemblyDefinition a){
+    var left=MethodOrNull(a,"PCL.PageDownloadLeft",".ctor",0);
+    return left!=null&&left.HasBody&&left.Body.Instructions.Any(i=>Call(i,"get_ItemInstall")||Call(i,"get_LabResource"));
+  }
+  static bool VisibleAfterGetter(MethodDefinition m,string getter){
+    if(m==null||!m.HasBody)return false;
+    var list=m.Body.Instructions;
+    for(int i=0;i<list.Count;i++){
+      if(!Call(list[i],getter))continue;
+      for(int j=i+1;j<list.Count&&j<=i+8;j++){
+        if(list[j].OpCode==OpCodes.Ldc_I4_0&&j+1<list.Count&&Call(list[j+1],"set_Visibility"))return true;
+      }
+    }
+    return false;
+  }
+  static bool PatchVisibleAfterGetter(MethodDefinition m,string getter){
+    if(m==null||!m.HasBody)return false;
+    var list=m.Body.Instructions;
+    for(int i=0;i<list.Count;i++){
+      if(!Call(list[i],getter))continue;
+      for(int j=i+1;j<list.Count&&j<=i+8;j++){
+        if(list[j].OpCode==OpCodes.Ldc_I4_2&&j+1<list.Count&&Call(list[j+1],"set_Visibility")){
+          list[j].OpCode=OpCodes.Ldc_I4_0;list[j].Operand=null;return true;
+        }
+      }
+    }
+    return false;
+  }
+  public static void PatchUiEntries(AssemblyDefinition a){
+    var left=MethodOrNull(a,"PCL.PageDownloadLeft",".ctor",0);
+    bool ui=HasUiSurface(a);
+    if(left!=null&&left.HasBody&&left.Body.Instructions.Any(i=>Call(i,"get_ItemInstall")||Call(i,"get_LabResource"))){
+      bool item=PatchVisibleAfterGetter(left,"get_ItemInstall");
+      bool label=PatchVisibleAfterGetter(left,"get_LabResource");
+      Require(item&&label,"下载页导航隐藏结构不完整");
+    }
+    var resource=MethodOrNull(a,"PCL.PageResource","set_PageType",1);
+    if(resource!=null&&resource.HasBody&&ui){
+      bool import=PatchVisibleAfterGetter(resource,"get_BtnSearchInstallModPack");
+      Require(import,"整合包安装入口隐藏结构不完整");
+    }
+    if(ui) RestoreSelectImportAdd(a);
+  }
+  static MethodReference FindCall(MethodDefinition m,string name,string declaringContains=null){
+    foreach(var i in m.Body.Instructions)
+      if(i.OpCode==OpCodes.Callvirt&&i.Operand is MethodReference&&((MethodReference)i.Operand).Name==name&&(declaringContains==null||((MethodReference)i.Operand).DeclaringType.FullName.Contains(declaringContains)))return (MethodReference)i.Operand;
+    return null;
+  }
+  static bool Loads(MethodDefinition m,Instruction i,VariableDefinition v){
+    if(i.OpCode==OpCodes.Ldloc)return (VariableDefinition)i.Operand==v;
+    if(i.OpCode==OpCodes.Ldloc_0)return m.Body.Variables[0]==v;
+    if(i.OpCode==OpCodes.Ldloc_1)return m.Body.Variables[1]==v;
+    if(i.OpCode==OpCodes.Ldloc_2)return m.Body.Variables[2]==v;
+    if(i.OpCode==OpCodes.Ldloc_3)return m.Body.Variables[3]==v;
+    return false;
+  }
+  static VariableDefinition ImportItemVariable(MethodDefinition m){
+    if(m==null||!m.HasBody)return null;
+    var list=m.Body.Instructions;
+    for(int i=0;i<list.Count;i++){
+      if(list[i].OpCode!=OpCodes.Ldstr||(string)list[i].Operand!="导入整合包")continue;
+      for(int j=i+1;j<list.Count&&j<i+40;j++){
+        if(!Call(list[j],"set_Logo")||j+1>=list.Count)continue;
+        var st=list[j+1];
+        if(st.OpCode==OpCodes.Stloc||st.OpCode==OpCodes.Stloc_S||st.OpCode==OpCodes.Stloc_0||st.OpCode==OpCodes.Stloc_1||st.OpCode==OpCodes.Stloc_2||st.OpCode==OpCodes.Stloc_3)return Store(m,st);
+      }
+    }
+    return null;
+  }
+  static bool IsImportAddSequence(MethodDefinition m,VariableDefinition v){
+    if(m==null||!m.HasBody||v==null)return false;
+    var list=m.Body.Instructions;
+    for(int i=0;i+4<list.Count;i++){
+      if(!Call(list[i],"get_PanList"))continue;
+      if(Call(list[i+1],"get_Children")&&Loads(m,list[i+2],v)&&Call(list[i+3],"Add")&&list[i+4].OpCode==OpCodes.Pop)return true;
+    }
+    return false;
+  }
+  static bool HasSelectImportAdd(AssemblyDefinition a){
+    var page=AllTypes(a).FirstOrDefault(t=>t.FullName=="PCL.PageSelectLeft");
+    if(page==null)return false;
+    var method=page.Methods.FirstOrDefault(m=>m.Name=="McFolderListUI");
+    var item=ImportItemVariable(method);
+    return IsImportAddSequence(method,item);
+  }
+  static bool RestoreSelectImportAdd(AssemblyDefinition a){
+    // 2.99.0.1 keeps the original ItemInstall Logo/click handler but drops only the PanList.Children.Add call.
+    var page=Unique(AllTypes(a).Where(t=>t.FullName=="PCL.PageSelectLeft"),"文件夹选择页");
+    var method=Unique(page.Methods.Where(m=>m.Name=="McFolderListUI"),"文件夹选择页 UI 构建");
+    var item=ImportItemVariable(method);
+    Require(item!=null,"找不到导入整合包列表项");
+    if(IsImportAddSequence(method,item))return false;
+    var frm=Unique(AllTypes(a).Where(t=>t.FullName=="PCL.ModMain"),"主窗口").Fields.First(f=>f.Name=="FrmSelectLeft");
+    var getPan=Unique(page.Methods.Where(m=>m.Name=="get_PanList"),"文件夹列表属性");
+    var getChildren=FindCall(method,"get_Children","System.Windows.Controls.Panel");
+    var addChild=FindCall(method,"Add","UIElementCollection");
+    Require(getChildren!=null&&addChild!=null,"列表项添加方法缺失");
+    Instruction store=null;
+    foreach(var i in method.Body.Instructions){
+      if((i.OpCode==OpCodes.Stloc||i.OpCode==OpCodes.Stloc_S||i.OpCode==OpCodes.Stloc_0||i.OpCode==OpCodes.Stloc_1||i.OpCode==OpCodes.Stloc_2||i.OpCode==OpCodes.Stloc_3)&&Store(method,i)==item){store=i;break;}
+    }
+    Require(store!=null,"找不到导入整合包列表项存储点");
+    var seq=new[]{
+      Instruction.Create(OpCodes.Ldsfld,frm),
+      Instruction.Create(OpCodes.Callvirt,getPan),
+      Instruction.Create(OpCodes.Callvirt,getChildren),
+      Instruction.Create(OpCodes.Ldloc,item),
+      Instruction.Create(OpCodes.Callvirt,addChild),
+      Instruction.Create(OpCodes.Pop)
+    };
+    var last=store;
+    foreach(var x in seq){method.Body.GetILProcessor().InsertAfter(last,x);last=x;}
+    return true;
+  }
+  static string[] DetectMarkers(AssemblyDefinition a){
    var markers=new List<string>();
    var download=MethodOrNull(a,"PCL.PageDownloadInstall","LoaderInit",0);
    if(HasFieldRef(download,"PCL.ModDownload","DlClientListLoader"))markers.Add("download");
@@ -264,6 +379,13 @@ public static class PclStructureGuard {
    }
    var details=MethodOrNull(a,"PCL.PageDownloadResourceDetail","InitializeStackResourceVersions",1);
    if(Calls(details,"Install_Click"))markers.Add("resource-list");
+   var left=MethodOrNull(a,"PCL.PageDownloadLeft",".ctor",0);
+   if(VisibleAfterGetter(left,"get_ItemInstall")&&VisibleAfterGetter(left,"get_LabResource"))markers.Add("left-nav");
+   if(HasUiSurface(a)){
+     var resource=MethodOrNull(a,"PCL.PageResource","set_PageType",1);
+     if(VisibleAfterGetter(resource,"get_BtnSearchInstallModPack"))markers.Add("resource-import");
+     if(HasSelectImportAdd(a))markers.Add("select-import");
+   }
    return markers.ToArray();
  }
  public static void Inspect(AssemblyDefinition a,PclPatchInfo info){
@@ -279,7 +401,8 @@ public static class PclStructureGuard {
    info.Markers=DetectMarkers(a);
    info.MarkerCount=info.Markers.Length;
    bool off=flag.Constant is bool&&!(bool)flag.Constant;
-   if(off){info.Patched=true;info.State=info.MarkerCount==5?"patched":"modified";}
+   int required=HasUiSurface(a)?8:5;
+   if(off){info.Patched=true;info.State=info.MarkerCount==required?"patched":"modified";}
    else if(info.MarkerCount>0){info.Patched=true;info.State="modified";}
    else {info.Patched=false;info.State="original";}
  }
@@ -399,11 +522,17 @@ public static class PclStructureGuard {
    using(var a=AssemblyDefinition.ReadAssembly(path)){
      var current=Bind(a,true);
      var state=new PclPatchInfo();Inspect(a,state);
-     Require(state.Patched&&state.MarkerCount==5,"输出未检测到完整的 5 处修补标记："+string.Join(",",state.Markers));
+     int required=HasUiSurface(a)?8:5;
+     Require(state.Patched&&state.MarkerCount==required,"输出未检测到完整的 "+required+" 处修补标记："+string.Join(",",state.Markers));
      Require(a.Name.FullName==assemblyIdentity,"输出程序集身份变化");
      var methods=Methods(a).ToDictionary(m=>m.FullName,Canon);
      Require(methods.Count==originalMethods.Count&&methods.Keys.All(originalMethods.ContainsKey),"输出方法集合变化");
      var edited=new HashSet<string>(current.Where(p=>new[]{"download","modify","pack-picker","pack-dispatch","resource-list"}.Contains(p.Key)).Select(p=>p.Value.FullName));
+     if(HasUiSurface(a)){
+       edited.Add("System.Void PCL.PageDownloadLeft::.ctor()");
+       edited.Add("System.Void PCL.PageResource::set_PageType(PCLCS.ResourceTypes)");
+       edited.Add("System.Void PCL.PageSelectLeft::McFolderListUI()");
+     }
      foreach(var p in originalMethods)Require(edited.Contains(p.Key)||methods[p.Key]==p.Value,"非目标方法被修改："+p.Key);
      var fields=FieldMap(a);Require(fields.Count==originalFields.Count&&fields.Keys.All(originalFields.ContainsKey),"输出字段集合变化");
      foreach(var p in originalFields)if(!p.Key.EndsWith(" PCL.ModSecret::RestrictMcDownload",StringComparison.Ordinal))Require(fields[p.Key]==p.Value,"非目标字段被修改："+p.Key);

@@ -77,6 +77,7 @@ try {
         '/platform:anycpu',
         '/optimize+',
         '/debug-',
+        '/codepage:65001',
         ('/out:"' + $OutputPath + '"'),
         ('/win32icon:"' + $icon + '"'),
         ('/resource:"' + $cecilGz + '",Mono.Cecil.dll.gz'),
