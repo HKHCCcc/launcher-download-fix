@@ -272,13 +272,52 @@ public static class PclStructureGuard {
     }
     return false;
   }
+  static bool DownloadDefaultRestored(MethodDefinition m){
+    if(m==null||!m.HasBody)return false;
+    var list=m.Body.Instructions;
+    int pageValue=int.MinValue;
+    bool installChecked=false,modChecked=false;
+    for(int i=0;i<list.Count;i++){
+      if(i+1<list.Count&&list[i+1].OpCode==OpCodes.Stfld&&list[i+1].Operand is FieldReference){
+        var f=(FieldReference)list[i+1].Operand;
+        if(f.DeclaringType.FullName=="PCL.PageDownloadLeft"&&f.Name=="PageID"){
+          int v;if(TryLdcI4(list[i],out v))pageValue=v;
+        }
+      }
+      int c;
+      if(i+2<list.Count&&TryLdcI4(list[i+1],out c)&&c==1&&Call(list[i+2],"set_Checked")){
+        if(Call(list[i],"get_ItemInstall"))installChecked=true;
+        if(Call(list[i],"get_ItemMod"))modChecked=true;
+      }
+    }
+    return pageValue==0&&installChecked&&!modChecked;
+  }
+  static bool PatchDownloadDefault(MethodDefinition m,TypeDefinition page){
+    if(m==null||!m.HasBody)return false;
+    var install=Unique(page.Methods.Where(x=>x.Name=="get_ItemInstall"&&x.Parameters.Count==0),"原版游戏选择项");
+    bool pageChanged=false,itemChanged=false;
+    foreach(var i in m.Body.Instructions){
+      if(i.OpCode==OpCodes.Ldc_I4_2&&i.Next!=null&&i.Next.OpCode==OpCodes.Stfld&&i.Next.Operand is FieldReference){
+        var f=(FieldReference)i.Next.Operand;
+        if(f.DeclaringType.FullName=="PCL.PageDownloadLeft"&&f.Name=="PageID"){
+          i.OpCode=OpCodes.Ldc_I4_0;i.Operand=null;pageChanged=true;
+        }
+      }
+      if(Call(i,"get_ItemMod")&&i.Next!=null&&i.Next.Next!=null&&i.Next.OpCode==OpCodes.Ldc_I4_1&&Call(i.Next.Next,"set_Checked")){
+        i.Operand=install;itemChanged=true;
+      }
+    }
+    Require(pageChanged||itemChanged||DownloadDefaultRestored(m),"下载页默认页结构不完整");
+    return DownloadDefaultRestored(m);
+  }
   public static void PatchUiEntries(AssemblyDefinition a){
     var left=MethodOrNull(a,"PCL.PageDownloadLeft",".ctor",0);
     bool ui=HasUiSurface(a);
     if(left!=null&&left.HasBody&&left.Body.Instructions.Any(i=>Call(i,"get_ItemInstall")||Call(i,"get_LabResource"))){
       bool item=PatchVisibleAfterGetter(left,"get_ItemInstall");
       bool label=PatchVisibleAfterGetter(left,"get_LabResource");
-      Require(item&&label,"下载页导航隐藏结构不完整");
+      bool page=PatchDownloadDefault(left,Unique(AllTypes(a).Where(t=>t.FullName=="PCL.PageDownloadLeft"),"下载页"));
+      Require(item&&label&&page,"下载页导航隐藏或默认页结构不完整");
     }
     var resource=MethodOrNull(a,"PCL.PageResource","set_PageType",1);
     if(resource!=null&&resource.HasBody&&ui){
@@ -382,6 +421,7 @@ public static class PclStructureGuard {
    var left=MethodOrNull(a,"PCL.PageDownloadLeft",".ctor",0);
    if(VisibleAfterGetter(left,"get_ItemInstall")&&VisibleAfterGetter(left,"get_LabResource"))markers.Add("left-nav");
    if(HasUiSurface(a)){
+     if(DownloadDefaultRestored(left))markers.Add("left-default");
      var resource=MethodOrNull(a,"PCL.PageResource","set_PageType",1);
      if(VisibleAfterGetter(resource,"get_BtnSearchInstallModPack"))markers.Add("resource-import");
      if(HasSelectImportAdd(a))markers.Add("select-import");
@@ -401,7 +441,7 @@ public static class PclStructureGuard {
    info.Markers=DetectMarkers(a);
    info.MarkerCount=info.Markers.Length;
    bool off=flag.Constant is bool&&!(bool)flag.Constant;
-   int required=HasUiSurface(a)?8:5;
+   int required=HasUiSurface(a)?9:5;
    if(off){info.Patched=true;info.State=info.MarkerCount==required?"patched":"modified";}
    else if(info.MarkerCount>0){info.Patched=true;info.State="modified";}
    else {info.Patched=false;info.State="original";}
@@ -522,7 +562,7 @@ public static class PclStructureGuard {
    using(var a=AssemblyDefinition.ReadAssembly(path)){
      var current=Bind(a,true);
      var state=new PclPatchInfo();Inspect(a,state);
-     int required=HasUiSurface(a)?8:5;
+     int required=HasUiSurface(a)?9:5;
      Require(state.Patched&&state.MarkerCount==required,"输出未检测到完整的 "+required+" 处修补标记："+string.Join(",",state.Markers));
      Require(a.Name.FullName==assemblyIdentity,"输出程序集身份变化");
      var methods=Methods(a).ToDictionary(m=>m.FullName,Canon);

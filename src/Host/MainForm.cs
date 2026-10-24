@@ -108,7 +108,7 @@ namespace PclPatchHost
                 Color.White, 32, 5, 300, 18, Theme.Navy);
             bar.Controls.Add(title);
 
-            var version = MakeLabel("v2.1.0", Theme.Mono(8f, FontStyle.Bold), Theme.Green,
+            var version = MakeLabel("v2.1.1", Theme.Mono(8f, FontStyle.Bold), Theme.Green,
                 386, 6, 48, 16, Theme.Navy);
             version.TextAlign = ContentAlignment.MiddleRight;
             bar.Controls.Add(version);

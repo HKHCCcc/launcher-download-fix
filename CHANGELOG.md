@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.1 - 2026-10-25
+
+- Restore PCL2 2.99.0.1's default download page to the original-game page instead of the mod page
+- Keep the restored original-download navigation and original version-selector import item
+
 ## 2.1.0 - 2026-10-25
 
 - PCL2 2.99.0.1 support, including the updated 2.99.0.0 and 2.99.0.1 layouts

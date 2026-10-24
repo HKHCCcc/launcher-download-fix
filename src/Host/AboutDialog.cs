@@ -61,7 +61,7 @@ namespace PclPatchHost
                 Theme.Green, 14, 10, 370, 22);
             AddScreenLabel(screen, "PCL2 / PCL2 CE / HMCL", Theme.Mono(8f),
                 Theme.GreenDim, 14, 33, 370, 17);
-            AddScreenLabel(screen, "VERSION 2.1", Theme.Mono(8f, FontStyle.Bold),
+            AddScreenLabel(screen, "VERSION 2.1.1", Theme.Mono(8f, FontStyle.Bold),
                 Theme.Amber, 14, 56, 370, 17);
             AddScreenLabel(screen, "LOCAL PATCH UTILITY\r\nNO WARRANTY / USE A COPY",
                 Theme.Mono(8f), Theme.LogText, 14, 82, 370, 36);
