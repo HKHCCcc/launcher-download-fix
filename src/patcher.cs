@@ -79,6 +79,7 @@ public static class PclDynamicPatchBuilder {
      }
    }
 
+   if(PclStructureGuard.DevKeyFlavor){ PclStructureGuard.PatchDevKeyGetter(); a.Write(dst); PclStructureGuard.After(dst); return null; }
    F("PCL.ModSecret","RestrictMcDownload").Constant=false;
    var dl=M("PCL.PageDownloadInstall","LoaderInit");
    var loaderCtors=dl.Body.Instructions.Where(i=>i.OpCode==OpCodes.Newobj&&((MethodReference)i.Operand).DeclaringType.Name.StartsWith("LoaderTask")).ToArray();
@@ -215,7 +216,9 @@ public sealed class PclPatchInfo {
   public bool Patched;
   public string State;
   public int MarkerCount;
+  public int MarkerTotal;
   public string[] Markers;
+  public string Flavor;
   public string Error;
 }
 public static class PclStructureGuard {
@@ -223,6 +226,8 @@ public static class PclStructureGuard {
  public static MethodDefinition PickerWorker;
  public static FieldDefinition PickerFile;
  public static VariableDefinition PackKind,Archive,BaseFolder;
+ public static bool DevKeyFlavor;
+ static MethodDefinition DevKeyMethod;
  static Dictionary<string,string> expectedBefore,expectedAfter;
  static Dictionary<string,string> originalMethods,originalFields;
  static Dictionary<string,byte[]> originalResources;
@@ -435,6 +440,20 @@ public static class PclStructureGuard {
    info.AssemblyVersion=a.Name.Version.ToString();
    try{info.VersionBaseName=GetConstantString(a,"PCL.ModBase","VersionBaseName");}catch{info.VersionBaseName="";}
    try{info.VersionCode=GetConstantInt(a,"PCL.ModBase","VersionCode");}catch{info.VersionCode=0;}
+   var devKey=MethodOrNull(a,"PCL.ModSecret","get_HasDeveloperKey",0);
+   if(devKey!=null){
+     info.Flavor="devkey";
+     info.MarkerTotal=1;
+     bool forced=DevKeyForced(devKey);
+     Require(forced||DevKeyAnchor(devKey),"开发者密钥判定结构不完整");
+     info.Markers=forced?new string[]{"devkey"}:new string[0];
+     info.MarkerCount=info.Markers.Length;
+     info.Patched=forced;
+     info.State=forced?"patched":"original";
+     info.Supported=true;
+     return;
+   }
+   info.Flavor="flag";
    var flag=FieldOrNull(a,"PCL.ModSecret","RestrictMcDownload");
    Require(flag!=null,"找不到下载限制开关 PCL.ModSecret.RestrictMcDownload");
    Require(flag.IsStatic&&flag.IsLiteral&&flag.FieldType.MetadataType==MetadataType.Boolean&&flag.HasConstant,"下载限制开关不是 Boolean 常量");
@@ -442,11 +461,48 @@ public static class PclStructureGuard {
    info.MarkerCount=info.Markers.Length;
    bool off=flag.Constant is bool&&!(bool)flag.Constant;
    int required=HasUiSurface(a)?9:5;
+   info.MarkerTotal=required;
    if(off){info.Patched=true;info.State=info.MarkerCount==required?"patched":"modified";}
    else if(info.MarkerCount>0){info.Patched=true;info.State="modified";}
    else {info.Patched=false;info.State="original";}
  }
- public static Dictionary<string,MethodDefinition> BindForVerify(AssemblyDefinition a){return Bind(a,false);}
+ public static Dictionary<string,MethodDefinition> BindForVerify(AssemblyDefinition a){
+   var devKey=MethodOrNull(a,"PCL.ModSecret","get_HasDeveloperKey",0);
+   if(devKey!=null){
+     Require(DevKeyForced(devKey)||DevKeyAnchor(devKey),"开发者密钥判定结构不完整");
+     var roles=new Dictionary<string,MethodDefinition>();
+     roles["ModSecret::get_HasDeveloperKey"]=devKey;
+     return roles;
+   }
+   return Bind(a,false);
+ }
+ static bool DevKeyAnchor(MethodDefinition m){
+   if(m==null||!m.HasBody)return false;
+   bool aes=false,cmp=false;
+   foreach(var i in m.Body.Instructions){
+     var r=i.Operand as MethodReference;if(r==null)continue;
+     if(r.Name=="AesDecrypt")aes=true;
+     if(r.Name=="CompareString")cmp=true;
+   }
+   return aes&&cmp;
+ }
+ static bool DevKeyForced(MethodDefinition m){
+   if(m==null||!m.HasBody)return false;
+   var live=m.Body.Instructions.Where(i=>i.OpCode!=OpCodes.Nop).ToArray();
+   return live.Length==2&&live[0].OpCode==OpCodes.Ldc_I4_1&&live[1].OpCode==OpCodes.Ret;
+ }
+ public static void PatchDevKeyGetter(){
+   var m=DevKeyMethod;
+   Require(m!=null&&m.HasBody,"找不到开发者密钥判定方法");
+   Require(DevKeyAnchor(m),"开发者密钥判定结构不完整");
+   m.Body.ExceptionHandlers.Clear();
+   m.Body.Variables.Clear();
+   m.Body.InitLocals=false;
+   m.Body.Instructions.Clear();
+   var il=m.Body.GetILProcessor();
+   il.Append(Instruction.Create(OpCodes.Ldc_I4_1));
+   il.Append(Instruction.Create(OpCodes.Ret));
+ }
  static IEnumerable<TypeDefinition> Types(TypeDefinition t) {yield return t;foreach(var n in t.NestedTypes)foreach(var x in Types(n))yield return x;}
  static IEnumerable<TypeDefinition> AllTypes(AssemblyDefinition a){return a.MainModule.Types.SelectMany(Types);}
  static IEnumerable<MethodDefinition> Methods(AssemblyDefinition a){return AllTypes(a).SelectMany(t=>t.Methods);}
@@ -532,6 +588,17 @@ public static class PclStructureGuard {
  public static void Before(AssemblyDefinition a){
    var state=new PclPatchInfo();Inspect(a,state);
    Require(!state.Patched,"目标已处于修补/修改状态（"+state.State+"），请先还原");
+   DevKeyFlavor=state.Flavor=="devkey";
+   if(DevKeyFlavor){
+     DevKeyMethod=MethodOrNull(a,"PCL.ModSecret","get_HasDeveloperKey",0);
+     Require(DevKeyMethod!=null&&DevKeyAnchor(DevKeyMethod),"开发者密钥判定结构不完整");
+     aliases=new Dictionary<string,string>();
+     assemblyIdentity=a.Name.FullName;
+     originalMethods=Methods(a).ToDictionary(m=>m.FullName,Canon);
+     originalFields=FieldMap(a);
+     originalResources=a.MainModule.Resources.OfType<EmbeddedResource>().ToDictionary(r=>r.Name,r=>r.GetResourceData());
+     return;
+   }
    bound=Bind(a,false);
    var restrictions=Methods(a).Where(HasRestriction).ToArray();
    Require(restrictions.All(m=>bound.Values.Contains(m)),"出现未识别的额外限制入口");
@@ -560,8 +627,22 @@ public static class PclStructureGuard {
  }
  public static void After(string path){
    using(var a=AssemblyDefinition.ReadAssembly(path)){
-     var current=Bind(a,true);
      var state=new PclPatchInfo();Inspect(a,state);
+     if(state.Flavor=="devkey"){
+       Require(state.Patched&&state.MarkerCount==1,"输出未检测到开发者密钥修补标记");
+       Require(a.Name.FullName==assemblyIdentity,"输出程序集身份变化");
+       var patchedMethods=Methods(a).ToDictionary(m=>m.FullName,Canon);
+       Require(patchedMethods.Count==originalMethods.Count&&patchedMethods.Keys.All(originalMethods.ContainsKey),"输出方法集合变化");
+       foreach(var p in originalMethods)Require(p.Key==DevKeyMethod.FullName||patchedMethods[p.Key]==p.Value,"非目标方法被修改："+p.Key);
+       var patchedFields=FieldMap(a);
+       Require(patchedFields.Count==originalFields.Count&&patchedFields.Keys.All(originalFields.ContainsKey),"输出字段集合变化");
+       foreach(var p in originalFields)Require(patchedFields[p.Key]==p.Value,"非目标字段被修改："+p.Key);
+       var patchedRes=a.MainModule.Resources.OfType<EmbeddedResource>().ToDictionary(r=>r.Name,r=>r.GetResourceData());
+       Require(patchedRes.Count==originalResources.Count&&patchedRes.Keys.All(originalResources.ContainsKey),"内嵌资源集合变化");
+       foreach(var p in originalResources)Require(p.Value.SequenceEqual(patchedRes[p.Key]),"内嵌资源被修改："+p.Key);
+       return;
+     }
+     var current=Bind(a,true);
      int required=HasUiSurface(a)?9:5;
      Require(state.Patched&&state.MarkerCount==required,"输出未检测到完整的 "+required+" 处修补标记："+string.Join(",",state.Markers));
      Require(a.Name.FullName==assemblyIdentity,"输出程序集身份变化");

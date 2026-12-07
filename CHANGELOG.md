@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0 - 2026-12-07
+
+- PCL2 2.99.1.x support: detect the new developer-key gate (`ModSecret.get_HasDeveloperKey`) and rewrite it to always return true
+- Restores the PCL2 original-game download page, the modpack install entry, and the resource list install button on 2.99.1.0 / 2.99.1.1
+- Output verification now also pins method, field, and embedded-resource sets for the 2.99.1.x layout
+- Marker totals are reported per layout instead of a hardcoded 5
+
 ## 2.1.1 - 2026-10-25
 
 - Restore PCL2 2.99.0.1's default download page to the original-game page instead of the mod page

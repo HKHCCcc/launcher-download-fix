@@ -45,7 +45,7 @@ function Write-UiError {
 }
 
 function Show-Usage {
-    Write-Ui 'Launcher Download Fix 1.4'
+    Write-Ui 'Launcher Download Fix 2.2'
     Write-Ui ''
     Write-Ui '用法：'
     Write-Ui '  LauncherDownloadFix.cmd "PCL.exe"'
@@ -219,7 +219,7 @@ function Write-Banner {
     $size = if (Test-Path -LiteralPath $Target) { (Get-Item -LiteralPath $Target).Length } else { 0 }
     Write-Ui '============================================' DarkCyan
     $profileText = if ($script:TaskLog.targetProfile -eq 'pclce') { 'PCL2 CE bundle' } elseif ($script:TaskLog.targetProfile -eq 'pcl2') { 'PCL structural (2.99+)' } elseif ($script:TaskLog.targetProfile -eq 'hmcl') { 'HMCL classfile' } else { 'auto (PCL2 / PCL2 CE / HMCL)' }
-    Write-Ui ' Launcher Download Fix 1.4' Cyan
+    Write-Ui ' Launcher Download Fix 2.2' Cyan
     Write-Ui (" profile: {0}" -f $profileText) DarkCyan
     Write-Ui '============================================' DarkCyan
     Write-Ui ("目标：{0}" -f $Target)
@@ -751,7 +751,7 @@ function Show-GuiAbout {
     $about.Font = New-Object System.Drawing.Font('宋体', 9)
     $about.TopMost = $true
     $label = New-Object Windows.Forms.Label
-    $label.Text = "启动器解锁 1.4`r`n作者：DeepSeek`r`nprofile: PCL2 / PCL2 CE / HMCL`r`n构建: $($script:GuiBuildHash)`r`n`r`nPCL2 使用 5 处 IL 改写；PCL2 CE 使用区域策略补丁；HMCL 使用 classfile 补丁。非官方工具。`r`n仅用于个人研究，使用前请确认合规性。"
+    $label.Text = "启动器解锁 2.2`r`n作者：DeepSeek`r`nprofile: PCL2 / PCL2 CE / HMCL`r`n构建: $($script:GuiBuildHash)`r`n`r`nPCL2 2.99.0.x 使用 5 处 IL 改写，2.99.1.x 使用开发者密钥判定改写；PCL2 CE 使用区域策略补丁；HMCL 使用 classfile 补丁。非官方工具。`r`n仅用于个人研究，使用前请确认合规性。"
     $label.Location = New-Object System.Drawing.Point(14, 12)
     $label.Size = New-Object System.Drawing.Size(272, 120)
     $about.Controls.Add($label)
@@ -1422,7 +1422,7 @@ try {
             'modified' { '部分修改' }
             default { '结构不支持' }
         }
-        Write-Step '校验 PCL 结构' ("OK  ({0} / {1}，{2}，标记 {3}/5)" -f $taskInfo.VersionBaseName, $taskInfo.VersionCode, $taskStateText, $taskInfo.MarkerCount)
+        Write-Step '校验 PCL 结构' ("OK  ({0} / {1}，{2}，标记 {3}/{4})" -f $taskInfo.VersionBaseName, $taskInfo.VersionCode, $taskStateText, $taskInfo.MarkerCount, $taskInfo.MarkerTotal)
     }
 
     if ($VerifyOnly) {
@@ -1441,7 +1441,7 @@ try {
                 Write-Summary '校验完成' @(
                     ("PCL 版本：{0} ({1})" -f $taskInfo.VersionBaseName, $taskInfo.VersionCode),
                     ("程序集：{0}" -f $taskInfo.AssemblyName),
-                    ("状态：{0}（{1}/5 个修补标记）" -f $taskStateText, $taskInfo.MarkerCount),
+                    ("状态：{0}（{1}/{2} 个修补标记）" -f $taskStateText, $taskInfo.MarkerCount, $taskInfo.MarkerTotal),
                     ("可打补丁：{0}" -f $taskSupportText),
                     ("匹配入口：{0}" -f ($taskInfo.Methods -join ', ')),
                     ("耗时：{0:N1}s" -f $script:Stopwatch.Elapsed.TotalSeconds)
@@ -1488,7 +1488,7 @@ try {
         $script:TaskLog.pclState = 'patched'
         $script:TaskLog.pclPatched = $true
         if ($script:TaskLog.targetProfile -eq 'pcl2') {
-            $script:TaskLog.pclMarkerCount = 5
+            $script:TaskLog.pclMarkerCount = if ($taskInfo.MarkerTotal) { [int]$taskInfo.MarkerTotal } else { 5 }
         } else {
             $script:TaskLog.pclMarkerCount = @($taskInfo.Markers).Count
         }
