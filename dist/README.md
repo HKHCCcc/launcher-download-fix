@@ -1,13 +1,13 @@
 # 下载 / Downloads
 
-v2.2.0，支持 PCL2 2.99.0.0 / 2.99.0.1（常量开关形态）与 2.99.1.0 / 2.99.1.1（开发者密钥判定形态）。
+v2.3.0，支持 PCL2 2.99.0.0 / 2.99.0.1（常量开关形态）、2.99.1.0 / 2.99.1.1（开发者密钥判定形态）与 2.100.0.0（下载权限判定形态）；2.100.x 修补后离线账号同样可以使用下载功能。
 
 ## 文件
 
 | 文件 | 说明 |
 | --- | --- |
 | `LauncherDownloadFix.exe` | 单文件版，双击即用，无需额外文件 |
-| `LauncherDownloadFix-2.2.0-portable.zip` | 外置目录版，便于排障与回退 |
+| `LauncherDownloadFix-2.3.0-portable.zip` | 外置目录版，便于排障与回退 |
 | `SHA256SUMS.txt` | 校验值 |
 | `CHANGELOG.md` / `LICENSE` / `THIRD-PARTY-NOTICES.md` | 变更记录与许可 |
 

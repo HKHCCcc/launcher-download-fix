@@ -79,7 +79,7 @@ public static class PclDynamicPatchBuilder {
      }
    }
 
-   if(PclStructureGuard.DevKeyFlavor){ PclStructureGuard.PatchDevKeyGetter(); a.Write(dst); PclStructureGuard.After(dst); return null; }
+   if(PclStructureGuard.GateFlavor){ PclStructureGuard.PatchGate(); a.Write(dst); PclStructureGuard.After(dst); return null; }
    F("PCL.ModSecret","RestrictMcDownload").Constant=false;
    var dl=M("PCL.PageDownloadInstall","LoaderInit");
    var loaderCtors=dl.Body.Instructions.Where(i=>i.OpCode==OpCodes.Newobj&&((MethodReference)i.Operand).DeclaringType.Name.StartsWith("LoaderTask")).ToArray();
@@ -226,8 +226,8 @@ public static class PclStructureGuard {
  public static MethodDefinition PickerWorker;
  public static FieldDefinition PickerFile;
  public static VariableDefinition PackKind,Archive,BaseFolder;
- public static bool DevKeyFlavor;
- static MethodDefinition DevKeyMethod;
+ public static bool GateFlavor;
+ static MethodDefinition GateMethod;
  static Dictionary<string,string> expectedBefore,expectedAfter;
  static Dictionary<string,string> originalMethods,originalFields;
  static Dictionary<string,byte[]> originalResources;
@@ -440,11 +440,24 @@ public static class PclStructureGuard {
    info.AssemblyVersion=a.Name.Version.ToString();
    try{info.VersionBaseName=GetConstantString(a,"PCL.ModBase","VersionBaseName");}catch{info.VersionBaseName="";}
    try{info.VersionCode=GetConstantInt(a,"PCL.ModBase","VersionCode");}catch{info.VersionCode=0;}
+   var canDownload=MethodOrNull(a,"PCL.ModDownload","get_CanDownloadMc",0);
+   if(canDownload!=null){
+     info.Flavor="candownload";
+     info.MarkerTotal=1;
+     bool forced=GateForced(canDownload);
+     Require(forced||CanDownloadAnchor(canDownload),"下载权限判定结构不完整");
+     info.Markers=forced?new string[]{"candownload"}:new string[0];
+     info.MarkerCount=info.Markers.Length;
+     info.Patched=forced;
+     info.State=forced?"patched":"original";
+     info.Supported=true;
+     return;
+   }
    var devKey=MethodOrNull(a,"PCL.ModSecret","get_HasDeveloperKey",0);
    if(devKey!=null){
      info.Flavor="devkey";
      info.MarkerTotal=1;
-     bool forced=DevKeyForced(devKey);
+     bool forced=GateForced(devKey);
      Require(forced||DevKeyAnchor(devKey),"开发者密钥判定结构不完整");
      info.Markers=forced?new string[]{"devkey"}:new string[0];
      info.MarkerCount=info.Markers.Length;
@@ -467,9 +480,16 @@ public static class PclStructureGuard {
    else {info.Patched=false;info.State="original";}
  }
  public static Dictionary<string,MethodDefinition> BindForVerify(AssemblyDefinition a){
+   var canDownload=MethodOrNull(a,"PCL.ModDownload","get_CanDownloadMc",0);
+   if(canDownload!=null){
+     Require(GateForced(canDownload)||CanDownloadAnchor(canDownload),"下载权限判定结构不完整");
+     var roles=new Dictionary<string,MethodDefinition>();
+     roles["ModDownload::get_CanDownloadMc"]=canDownload;
+     return roles;
+   }
    var devKey=MethodOrNull(a,"PCL.ModSecret","get_HasDeveloperKey",0);
    if(devKey!=null){
-     Require(DevKeyForced(devKey)||DevKeyAnchor(devKey),"开发者密钥判定结构不完整");
+     Require(GateForced(devKey)||DevKeyAnchor(devKey),"开发者密钥判定结构不完整");
      var roles=new Dictionary<string,MethodDefinition>();
      roles["ModSecret::get_HasDeveloperKey"]=devKey;
      return roles;
@@ -486,15 +506,25 @@ public static class PclStructureGuard {
    }
    return aes&&cmp;
  }
- static bool DevKeyForced(MethodDefinition m){
+ static bool CanDownloadAnchor(MethodDefinition m){
+   if(m==null||!m.HasBody)return false;
+   bool devKey=false,hintBuy=false;
+   foreach(var i in m.Body.Instructions){
+     var r=i.Operand as MethodReference;
+     if(r!=null&&r.Name=="get_HasDeveloperKey")devKey=true;
+     if(i.OpCode==OpCodes.Ldstr&&(string)i.Operand=="HintBuy")hintBuy=true;
+   }
+   return devKey&&hintBuy;
+ }
+ static bool GateForced(MethodDefinition m){
    if(m==null||!m.HasBody)return false;
    var live=m.Body.Instructions.Where(i=>i.OpCode!=OpCodes.Nop).ToArray();
    return live.Length==2&&live[0].OpCode==OpCodes.Ldc_I4_1&&live[1].OpCode==OpCodes.Ret;
  }
- public static void PatchDevKeyGetter(){
-   var m=DevKeyMethod;
-   Require(m!=null&&m.HasBody,"找不到开发者密钥判定方法");
-   Require(DevKeyAnchor(m),"开发者密钥判定结构不完整");
+ public static void PatchGate(){
+   var m=GateMethod;
+   Require(m!=null&&m.HasBody,"找不到下载权限判定方法");
+   Require(DevKeyAnchor(m)||CanDownloadAnchor(m),"下载权限判定结构不完整");
    m.Body.ExceptionHandlers.Clear();
    m.Body.Variables.Clear();
    m.Body.InitLocals=false;
@@ -588,10 +618,10 @@ public static class PclStructureGuard {
  public static void Before(AssemblyDefinition a){
    var state=new PclPatchInfo();Inspect(a,state);
    Require(!state.Patched,"目标已处于修补/修改状态（"+state.State+"），请先还原");
-   DevKeyFlavor=state.Flavor=="devkey";
-   if(DevKeyFlavor){
-     DevKeyMethod=MethodOrNull(a,"PCL.ModSecret","get_HasDeveloperKey",0);
-     Require(DevKeyMethod!=null&&DevKeyAnchor(DevKeyMethod),"开发者密钥判定结构不完整");
+   GateFlavor=state.Flavor=="devkey"||state.Flavor=="candownload";
+   if(GateFlavor){
+     GateMethod=state.Flavor=="candownload"?MethodOrNull(a,"PCL.ModDownload","get_CanDownloadMc",0):MethodOrNull(a,"PCL.ModSecret","get_HasDeveloperKey",0);
+     Require(GateMethod!=null&&(DevKeyAnchor(GateMethod)||CanDownloadAnchor(GateMethod)),"下载权限判定结构不完整");
      aliases=new Dictionary<string,string>();
      assemblyIdentity=a.Name.FullName;
      originalMethods=Methods(a).ToDictionary(m=>m.FullName,Canon);
@@ -628,12 +658,12 @@ public static class PclStructureGuard {
  public static void After(string path){
    using(var a=AssemblyDefinition.ReadAssembly(path)){
      var state=new PclPatchInfo();Inspect(a,state);
-     if(state.Flavor=="devkey"){
-       Require(state.Patched&&state.MarkerCount==1,"输出未检测到开发者密钥修补标记");
+     if(state.Flavor=="devkey"||state.Flavor=="candownload"){
+       Require(state.Patched&&state.MarkerCount==1,"输出未检测到下载权限修补标记");
        Require(a.Name.FullName==assemblyIdentity,"输出程序集身份变化");
        var patchedMethods=Methods(a).ToDictionary(m=>m.FullName,Canon);
        Require(patchedMethods.Count==originalMethods.Count&&patchedMethods.Keys.All(originalMethods.ContainsKey),"输出方法集合变化");
-       foreach(var p in originalMethods)Require(p.Key==DevKeyMethod.FullName||patchedMethods[p.Key]==p.Value,"非目标方法被修改："+p.Key);
+       foreach(var p in originalMethods)Require(p.Key==GateMethod.FullName||patchedMethods[p.Key]==p.Value,"非目标方法被修改："+p.Key);
        var patchedFields=FieldMap(a);
        Require(patchedFields.Count==originalFields.Count&&patchedFields.Keys.All(originalFields.ContainsKey),"输出字段集合变化");
        foreach(var p in originalFields)Require(patchedFields[p.Key]==p.Value,"非目标字段被修改："+p.Key);

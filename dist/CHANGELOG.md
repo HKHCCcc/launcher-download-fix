@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 - 2027-01-01
+
+- PCL2 2.100.0.0 support: detect `ModDownload.get_CanDownloadMc` and rewrite it to always return true, so offline accounts keep the restored download UI and functions
+- Gate anchor checks that the original method compares the developer key with the `HintBuy` setting before patching
+- Keep 2.99.0.x flag and 2.99.1.x developer-key layouts unchanged
+
 ## 2.2.0 - 2026-12-07
 
 - PCL2 2.99.1.x support: detect the new developer-key gate (`ModSecret.get_HasDeveloperKey`) and rewrite it to always return true
